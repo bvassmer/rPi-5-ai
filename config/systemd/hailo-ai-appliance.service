@@ -1,0 +1,17 @@
+[Unit]
+Description=Hailo Ollama AI Appliance
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/hailo-ai-appliance
+ExecStart=/usr/bin/hailo-ollama
+WorkingDirectory=/var/lib/hailo-ai-appliance
+Restart=always
+RestartSec=5
+User=root
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

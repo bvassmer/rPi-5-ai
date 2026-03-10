@@ -1,0 +1,43 @@
+# Raspberry Pi 5 AI Appliance
+
+This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a local, Ollama-compatible AI API for other services on your network.
+
+## Goals
+
+- Run a reliable LAN AI service on Raspberry Pi 5 with AI HAT+ 2.
+- Default to `qwen3.5:4b` for text and image prompts.
+- Keep `qwen3.5:9b` as an optional benchmark target, not the baseline.
+- Support text chat, summarization, image understanding, and document-backed querying.
+
+## Repository Layout
+
+- `docs/architecture.md`: service topology and design choices.
+- `docs/deployment.md`: step-by-step deployment guide for Raspberry Pi OS.
+- `docs/model-selection.md`: recommended models and tradeoffs.
+- `scripts/setup_pi.sh`: bootstrap script for the Pi host.
+- `scripts/install_models.sh`: pull primary and fallback models.
+- `scripts/benchmark_models.sh`: compare candidate models using the local API.
+- `config/systemd/hailo-ai-appliance.service`: startup unit for `hailo-ollama`.
+- `config/nginx/ai-appliance.conf`: reverse proxy sample for LAN exposure.
+- `env/ai-appliance.env.example`: environment file template for the service unit.
+
+## Recommended Baseline
+
+- Hardware: Raspberry Pi 5, AI HAT+ 2, active cooling, wired Ethernet.
+- OS: 64-bit Raspberry Pi OS Trixie.
+- Runtime: Hailo AI stack + `hailo-ollama`.
+- Primary model: `qwen3.5:4b`.
+
+## Quick Start
+
+1. Clone this repository onto the Raspberry Pi.
+2. Review `docs/deployment.md`.
+3. Run `sudo ./scripts/setup_pi.sh`.
+4. Run `./scripts/install_models.sh`.
+5. Run `./scripts/benchmark_models.sh qwen3.5:4b gemma3:4b`.
+
+## Notes
+
+- The bootstrap script assumes an AI HAT+ 2 and installs the Hailo-10H package path.
+- The Nginx config is optional but recommended if other services on the LAN should consume the API through a stable endpoint.
+- Document querying is intentionally designed as a retrieval layer on top of the model, not as raw file uploads to the base model.
