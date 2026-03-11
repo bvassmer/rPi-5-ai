@@ -151,7 +151,32 @@ word_count() {
 
 extract_error_message() {
   local response="$1"
-  printf '%s' "$response" | jq -r '.error.message // .error // empty'
+
+  if ! printf '%s' "$response" | jq -e . >/dev/null 2>&1; then
+    if printf '%s' "$response" | grep -Eqi 'error|not found|invalid|failed'; then
+      printf '%s' "$response"
+    else
+      printf ''
+    fi
+    return
+  fi
+
+  printf '%s' "$response" | jq -r '
+    if type != "object" then
+      ""
+    else
+      (.error? // "") as $e |
+      if ($e | type) == "object" then ($e.message // "")
+      elif ($e | type) == "string" then $e
+      else ""
+      end
+    end
+  '
+}
+
+is_valid_json() {
+  local response="$1"
+  printf '%s' "$response" | jq -e . >/dev/null 2>&1
 }
 
 invoke_ollama_generate() {
@@ -202,7 +227,7 @@ invoke_hailo_chat() {
     --arg prompt "$prompt" \
     --argjson temperature "$TEMPERATURE" \
     --argjson top_p "$TOP_P" \
-    '{model: $model, messages: [{role: "user", content: $prompt}], temperature: $temperature, top_p: $top_p}')"
+    '{model: $model, messages: [{role: "user", content: $prompt}], temperature: $temperature, top_p: $top_p, stream: false}')"
 
   curl --silent --show-error --fail \
     -H 'Content-Type: application/json' \
@@ -233,17 +258,17 @@ probe_mode() {
   esac
 
   response="$(printf '%s\n' "$response" | sed '/^__CURL_TIME_TOTAL__:/d')"
+
+  if ! is_valid_json "$response"; then
+    return 1
+  fi
+
   err="$(extract_error_message "$response")"
   [[ -z "$err" ]]
 }
 
 detect_inference_mode() {
   local model="$1"
-
-  if probe_mode "ollama_generate" "$model"; then
-    INFERENCE_MODE="ollama_generate"
-    return
-  fi
 
   if probe_mode "hailo_generate" "$model"; then
     INFERENCE_MODE="hailo_generate"
@@ -252,6 +277,11 @@ detect_inference_mode() {
 
   if probe_mode "hailo_chat" "$model"; then
     INFERENCE_MODE="hailo_chat"
+    return
+  fi
+
+  if probe_mode "ollama_generate" "$model"; then
+    INFERENCE_MODE="ollama_generate"
     return
   fi
 
