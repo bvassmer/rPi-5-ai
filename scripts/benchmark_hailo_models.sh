@@ -13,6 +13,8 @@ HAILO_CHAT_URL="${HAILO_CHAT_URL:-${BASE_API_URL}/hailo/v1/chat/completions}"
 OUTPUT_DIR="${OUTPUT_DIR:-benchmarks/hailo}"
 TEMPERATURE="${TEMPERATURE:-0.2}"
 TOP_P="${TOP_P:-0.9}"
+SINGLE_COMPARE_PROMPT="${SINGLE_COMPARE_PROMPT:-Summarize this for operations staff in 2 sentences: Winds increasing late tonight with scattered showers, light rainfall totals, possible gusts near 35 mph before sunrise, temperatures in the upper 40s.}"
+ENABLE_SINGLE_COMPARE=1
 INFERENCE_MODE=""
 
 PROMPT_IDS=(
@@ -26,13 +28,19 @@ PROMPT_IDS=(
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/benchmark_hailo_models.sh [model ...]
+Usage: ./scripts/benchmark_hailo_models.sh [options] [model ...]
 
 Benchmarks installed Hailo models automatically when no model names are provided.
 
 Examples:
   ./scripts/benchmark_hailo_models.sh
   ./scripts/benchmark_hailo_models.sh qwen2.5-instruct:1.5b llama3.2:3b
+  ./scripts/benchmark_hailo_models.sh --single-prompt "Summarize this incident update in 2 bullet points." qwen2.5-instruct:1.5b llama3.2:3b
+
+Options:
+  --single-prompt TEXT   Prompt used for side-by-side output comparison.
+  --no-single-compare    Skip side-by-side single-prompt output section.
+  -h, --help             Show this help text.
 
 Environment variables:
   BASE_API_URL   Base Hailo API URL (default: http://127.0.0.1:8000)
@@ -45,6 +53,7 @@ Environment variables:
   OUTPUT_DIR     Directory for raw benchmark responses (default: benchmarks/hailo)
   TEMPERATURE    Sampling temperature (default: 0.2)
   TOP_P          Sampling top_p (default: 0.9)
+  SINGLE_COMPARE_PROMPT  Default prompt for output comparison section
 EOF
 }
 
@@ -382,6 +391,89 @@ invoke_model() {
   esac
 }
 
+extract_response_text() {
+  local response="$1"
+  printf '%s' "$response" | jq -r '
+    if type != "object" then
+      ""
+    else
+      .response // .output // .choices[0]?.message?.content // .choices[0]?.text // ""
+    end
+  '
+}
+
+run_single_prompt_compare() {
+  local compare_prompt="$1"
+  shift
+  local -a models=("$@")
+  local compare_file="$OUTPUT_DIR/single_prompt_compare.jsonl"
+
+  : > "$compare_file"
+
+  echo
+  echo "Single prompt comparison"
+  echo "Prompt: $compare_prompt"
+
+  for model in "${models[@]}"; do
+    local raw
+    local response
+    local curl_time_total
+    local total_ns
+    local model_error
+    local response_text
+
+    if raw="$(invoke_model "$model" "$compare_prompt")"; then
+      curl_time_total="$(printf '%s\n' "$raw" | sed -n 's/^__CURL_TIME_TOTAL__://p' | tail -n 1)"
+      response="$(printf '%s\n' "$raw" | sed '/^__CURL_TIME_TOTAL__:/d')"
+
+      if ! is_valid_json "$response"; then
+        model_error="non-JSON response"
+        response_text=""
+      else
+        model_error="$(extract_error_message "$response")"
+        response_text="$(extract_response_text "$response")"
+      fi
+
+      total_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r 'if type=="object" then (.total_duration // 0) else 0 end' 2>/dev/null || echo 0)")"
+      if [[ "$total_ns" == "0" ]]; then
+        total_ns="$(ns_from_seconds "$curl_time_total")"
+      fi
+
+      if [[ -n "$model_error" ]]; then
+        echo
+        echo "[$model] ERROR: $model_error"
+      else
+        echo
+        echo "[$model]"
+        echo "$response_text"
+      fi
+
+      jq -n \
+        --arg model "$model" \
+        --arg prompt "$compare_prompt" \
+        --arg output "$response_text" \
+        --arg error "$model_error" \
+        --argjson total_duration_ns "$total_ns" \
+        '{model: $model, prompt: $prompt, output: $output, error: $error, total_duration_ns: $total_duration_ns}' >> "$compare_file"
+      printf '\n' >> "$compare_file"
+    else
+      echo
+      echo "[$model] ERROR: request failed"
+      jq -n \
+        --arg model "$model" \
+        --arg prompt "$compare_prompt" \
+        --arg output "" \
+        --arg error "request failed" \
+        --argjson total_duration_ns 0 \
+        '{model: $model, prompt: $prompt, output: $output, error: $error, total_duration_ns: $total_duration_ns}' >> "$compare_file"
+      printf '\n' >> "$compare_file"
+    fi
+  done
+
+  echo
+  echo "Single prompt comparison file: $compare_file"
+}
+
 run_benchmark() {
   local model="$1"
   local model_slug
@@ -521,17 +613,39 @@ main() {
   local -a models
   local -a catalog_models
   local summary_file
+  local compare_prompt="$SINGLE_COMPARE_PROMPT"
+  local -a requested_models
 
-  if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    usage
-    exit 0
-  fi
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --single-prompt)
+        if [[ $# -lt 2 ]]; then
+          echo "--single-prompt requires a value" >&2
+          exit 1
+        fi
+        compare_prompt="$2"
+        shift 2
+        ;;
+      --no-single-compare)
+        ENABLE_SINGLE_COMPARE=0
+        shift
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        requested_models+=("$1")
+        shift
+        ;;
+    esac
+  done
 
   check_dependencies
   check_server
 
-  if [[ $# -gt 0 ]]; then
-    models=("$@")
+  if [[ ${#requested_models[@]} -gt 0 ]]; then
+    models=("${requested_models[@]}")
   else
     mapfile -t models < <(get_installed_models)
   fi
@@ -561,6 +675,10 @@ main() {
   done
 
   print_scoreboard
+
+  if [[ "$ENABLE_SINGLE_COMPARE" -eq 1 ]]; then
+    run_single_prompt_compare "$compare_prompt" "${models[@]}"
+  fi
 }
 
 main "$@"
