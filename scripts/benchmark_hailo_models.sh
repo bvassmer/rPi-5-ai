@@ -131,11 +131,19 @@ slugify() {
 
 json_number_or_zero() {
   local input="$1"
-  if [[ "$input" =~ ^[0-9]+$ ]]; then
+  if [[ "$input" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     printf '%s' "$input"
   else
     printf '0'
   fi
+}
+
+ns_from_seconds() {
+  awk -v s="$1" 'BEGIN { if (s == "") { printf 0 } else { printf "%.0f", s * 1000000000 } }'
+}
+
+word_count() {
+  awk '{ print NF }'
 }
 
 run_benchmark() {
@@ -166,6 +174,12 @@ run_benchmark() {
     local eval_count
     local load_ns
     local tokens_per_second
+    local raw
+    local curl_time_total
+    local request_ns
+    local model_error
+    local response_text
+    local approx_eval_count
 
     prompt="$(prompt_text "$prompt_id")"
     payload="$(jq -n \
@@ -176,16 +190,43 @@ run_benchmark() {
       '{model: $model, prompt: $prompt, stream: false, options: {temperature: $temperature, top_p: $top_p}}')"
     response_file="$model_dir/${prompt_id}.json"
 
-    if response="$(curl --silent --show-error --fail \
+    if raw="$(curl --silent --show-error --fail \
       -H 'Content-Type: application/json' \
       -d "$payload" \
+      -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
       "$GENERATE_URL")"; then
+      curl_time_total="$(printf '%s\n' "$raw" | sed -n 's/^__CURL_TIME_TOTAL__://p' | tail -n 1)"
+      response="$(printf '%s\n' "$raw" | sed '/^__CURL_TIME_TOTAL__:/d')"
       printf '%s\n' "$response" > "$response_file"
+
+      model_error="$(printf '%s' "$response" | jq -r '.error // empty')"
+      if [[ -n "$model_error" ]]; then
+        failure_count=$((failure_count + 1))
+        printf '  %-20s FAILED (%s)\n' "$prompt_id" "$model_error" >&2
+        continue
+      fi
+
+      request_ns="$(ns_from_seconds "$curl_time_total")"
 
       total_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.total_duration // 0')")"
       eval_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.eval_duration // 0')")"
-      eval_count="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.eval_count // 0')")"
+      eval_count="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.eval_count // .usage.completion_tokens // .output_tokens // .token_count // 0')")"
       load_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.load_duration // 0')")"
+
+      if [[ "$total_ns" == "0" ]]; then
+        total_ns="$request_ns"
+      fi
+
+      if [[ "$eval_ns" == "0" ]]; then
+        eval_ns="$total_ns"
+      fi
+
+      if [[ "$eval_count" == "0" ]]; then
+        response_text="$(printf '%s' "$response" | jq -r '.response // .output // empty')"
+        approx_eval_count="$(printf '%s' "$response_text" | word_count)"
+        eval_count="$(json_number_or_zero "$approx_eval_count")"
+      fi
+
       tokens_per_second="$(awk -v count="$eval_count" -v ns="$eval_ns" 'BEGIN { if (ns == 0) { printf 0 } else { printf "%.2f", count / (ns / 1000000000) } }')"
 
       total_ns_sum=$((total_ns_sum + total_ns))
