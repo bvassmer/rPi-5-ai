@@ -5,9 +5,12 @@ set -euo pipefail
 BASE_API_URL="${BASE_API_URL:-http://127.0.0.1:8000}"
 HAILO_LIST_URL="${HAILO_LIST_URL:-${BASE_API_URL}/hailo/v1/list}"
 GENERATE_URL="${GENERATE_URL:-${BASE_API_URL}/api/generate}"
+HAILO_GENERATE_URL="${HAILO_GENERATE_URL:-${BASE_API_URL}/hailo/v1/generate}"
+HAILO_CHAT_URL="${HAILO_CHAT_URL:-${BASE_API_URL}/hailo/v1/chat/completions}"
 OUTPUT_DIR="${OUTPUT_DIR:-benchmarks/hailo}"
 TEMPERATURE="${TEMPERATURE:-0.2}"
 TOP_P="${TOP_P:-0.9}"
+INFERENCE_MODE=""
 
 PROMPT_IDS=(
   weather_alert
@@ -30,6 +33,9 @@ Examples:
 
 Environment variables:
   BASE_API_URL   Base Hailo API URL (default: http://127.0.0.1:8000)
+  GENERATE_URL   Ollama-compatible generate endpoint (default: /api/generate)
+  HAILO_GENERATE_URL Hailo generate endpoint (default: /hailo/v1/generate)
+  HAILO_CHAT_URL Hailo chat-completions endpoint (default: /hailo/v1/chat/completions)
   OUTPUT_DIR     Directory for raw benchmark responses (default: benchmarks/hailo)
   TEMPERATURE    Sampling temperature (default: 0.2)
   TOP_P          Sampling top_p (default: 0.9)
@@ -50,9 +56,6 @@ check_dependencies() {
 
 check_server() {
   curl --silent --show-error --fail "$HAILO_LIST_URL" >/dev/null
-  curl --silent --show-error --fail "$GENERATE_URL" \
-    -H 'Content-Type: application/json' \
-    -d '{"model":"","prompt":"ping","stream":false}' >/dev/null 2>&1 || true
 }
 
 get_installed_models() {
@@ -146,6 +149,139 @@ word_count() {
   awk '{ print NF }'
 }
 
+extract_error_message() {
+  local response="$1"
+  printf '%s' "$response" | jq -r '.error.message // .error // empty'
+}
+
+invoke_ollama_generate() {
+  local model="$1"
+  local prompt="$2"
+  local payload
+
+  payload="$(jq -n \
+    --arg model "$model" \
+    --arg prompt "$prompt" \
+    --argjson temperature "$TEMPERATURE" \
+    --argjson top_p "$TOP_P" \
+    '{model: $model, prompt: $prompt, stream: false, options: {temperature: $temperature, top_p: $top_p}}')"
+
+  curl --silent --show-error --fail \
+    -H 'Content-Type: application/json' \
+    -d "$payload" \
+    -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
+    "$GENERATE_URL"
+}
+
+invoke_hailo_generate() {
+  local model="$1"
+  local prompt="$2"
+  local payload
+
+  payload="$(jq -n \
+    --arg model "$model" \
+    --arg prompt "$prompt" \
+    --argjson temperature "$TEMPERATURE" \
+    --argjson top_p "$TOP_P" \
+    '{model: $model, prompt: $prompt, stream: false, options: {temperature: $temperature, top_p: $top_p}}')"
+
+  curl --silent --show-error --fail \
+    -H 'Content-Type: application/json' \
+    -d "$payload" \
+    -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
+    "$HAILO_GENERATE_URL"
+}
+
+invoke_hailo_chat() {
+  local model="$1"
+  local prompt="$2"
+  local payload
+
+  payload="$(jq -n \
+    --arg model "$model" \
+    --arg prompt "$prompt" \
+    --argjson temperature "$TEMPERATURE" \
+    --argjson top_p "$TOP_P" \
+    '{model: $model, messages: [{role: "user", content: $prompt}], temperature: $temperature, top_p: $top_p}')"
+
+  curl --silent --show-error --fail \
+    -H 'Content-Type: application/json' \
+    -d "$payload" \
+    -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
+    "$HAILO_CHAT_URL"
+}
+
+probe_mode() {
+  local mode="$1"
+  local model="$2"
+  local response
+  local err
+
+  case "$mode" in
+    ollama_generate)
+      response="$(invoke_ollama_generate "$model" "ping")" || return 1
+      ;;
+    hailo_generate)
+      response="$(invoke_hailo_generate "$model" "ping")" || return 1
+      ;;
+    hailo_chat)
+      response="$(invoke_hailo_chat "$model" "ping")" || return 1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+
+  response="$(printf '%s\n' "$response" | sed '/^__CURL_TIME_TOTAL__:/d')"
+  err="$(extract_error_message "$response")"
+  [[ -z "$err" ]]
+}
+
+detect_inference_mode() {
+  local model="$1"
+
+  if probe_mode "ollama_generate" "$model"; then
+    INFERENCE_MODE="ollama_generate"
+    return
+  fi
+
+  if probe_mode "hailo_generate" "$model"; then
+    INFERENCE_MODE="hailo_generate"
+    return
+  fi
+
+  if probe_mode "hailo_chat" "$model"; then
+    INFERENCE_MODE="hailo_chat"
+    return
+  fi
+
+  echo "Unable to find a working inference endpoint for model '$model'." >&2
+  echo "Tried: $GENERATE_URL, $HAILO_GENERATE_URL, $HAILO_CHAT_URL" >&2
+  echo "Tip: verify manually with curl against /hailo/v1/chat/completions or /hailo/v1/generate." >&2
+  exit 1
+}
+
+invoke_model() {
+  local model="$1"
+  local prompt="$2"
+
+  case "$INFERENCE_MODE" in
+    ollama_generate)
+      invoke_ollama_generate "$model" "$prompt"
+      ;;
+    hailo_generate)
+      invoke_hailo_generate "$model" "$prompt"
+      ;;
+    hailo_chat)
+      invoke_hailo_chat "$model" "$prompt"
+      ;;
+    *)
+      echo "Unknown inference mode: $INFERENCE_MODE" >&2
+      exit 1
+      ;;
+  esac
+}
+
 run_benchmark() {
   local model="$1"
   local model_slug
@@ -166,7 +302,6 @@ run_benchmark() {
 
   for prompt_id in "${PROMPT_IDS[@]}"; do
     local prompt
-    local payload
     local response_file
     local response
     local total_ns
@@ -182,24 +317,14 @@ run_benchmark() {
     local approx_eval_count
 
     prompt="$(prompt_text "$prompt_id")"
-    payload="$(jq -n \
-      --arg model "$model" \
-      --arg prompt "$prompt" \
-      --argjson temperature "$TEMPERATURE" \
-      --argjson top_p "$TOP_P" \
-      '{model: $model, prompt: $prompt, stream: false, options: {temperature: $temperature, top_p: $top_p}}')"
     response_file="$model_dir/${prompt_id}.json"
 
-    if raw="$(curl --silent --show-error --fail \
-      -H 'Content-Type: application/json' \
-      -d "$payload" \
-      -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
-      "$GENERATE_URL")"; then
+    if raw="$(invoke_model "$model" "$prompt")"; then
       curl_time_total="$(printf '%s\n' "$raw" | sed -n 's/^__CURL_TIME_TOTAL__://p' | tail -n 1)"
       response="$(printf '%s\n' "$raw" | sed '/^__CURL_TIME_TOTAL__:/d')"
       printf '%s\n' "$response" > "$response_file"
 
-      model_error="$(printf '%s' "$response" | jq -r '.error // empty')"
+      model_error="$(extract_error_message "$response")"
       if [[ -n "$model_error" ]]; then
         failure_count=$((failure_count + 1))
         printf '  %-20s FAILED (%s)\n' "$prompt_id" "$model_error" >&2
@@ -222,7 +347,7 @@ run_benchmark() {
       fi
 
       if [[ "$eval_count" == "0" ]]; then
-        response_text="$(printf '%s' "$response" | jq -r '.response // .output // empty')"
+        response_text="$(printf '%s' "$response" | jq -r '.response // .output // .choices[0].message.content // empty')"
         approx_eval_count="$(printf '%s' "$response_text" | word_count)"
         eval_count="$(json_number_or_zero "$approx_eval_count")"
       fi
@@ -308,6 +433,9 @@ main() {
     echo "No Hailo models found at $HAILO_LIST_URL" >&2
     exit 1
   fi
+
+  detect_inference_mode "${models[0]}"
+  echo "Using inference mode: $INFERENCE_MODE"
 
   summary_file="$OUTPUT_DIR/summary.jsonl"
   : > "$summary_file"
