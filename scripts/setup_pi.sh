@@ -62,8 +62,9 @@ Bootstrap complete.
 Next steps:
 1. Reboot the Raspberry Pi.
 2. Verify the accelerator with: hailortcli fw-control identify
-3. Start the service with: sudo systemctl start hailo-ai-appliance.service
-4. Install models with: ./scripts/install_models.sh
+3. Install Hailo Ollama with: ./scripts/install_hailo_ollama.sh
+4. Start the service with: sudo systemctl start hailo-ai-appliance.service
+5. Install models with: ./scripts/install_models.sh
 EOF
 }
 

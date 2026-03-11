@@ -15,6 +15,7 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 - `docs/deployment.md`: step-by-step deployment guide for Raspberry Pi OS.
 - `docs/model-selection.md`: recommended models and tradeoffs.
 - `scripts/setup_pi.sh`: bootstrap script for the Pi host.
+- `scripts/install_hailo_ollama.sh`: install the Hailo GenAI package that provides `hailo-ollama`.
 - `scripts/install_models.sh`: pull primary and fallback models.
 - `scripts/benchmark_models.sh`: compare candidate models using the local API.
 - `config/systemd/hailo-ai-appliance.service`: startup unit for `hailo-ollama`.
@@ -33,11 +34,15 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 1. Clone this repository onto the Raspberry Pi.
 2. Review `docs/deployment.md`.
 3. Run `sudo ./scripts/setup_pi.sh`.
-4. Run `./scripts/install_models.sh`.
-5. Run `./scripts/benchmark_models.sh qwen3.5:4b gemma3:4b`.
+4. Reboot and verify the Hailo device with `hailortcli fw-control identify`.
+5. Run `./scripts/install_hailo_ollama.sh`.
+6. Start the service with `sudo systemctl start hailo-ai-appliance.service`.
+7. Run `./scripts/install_models.sh`.
+8. Run `./scripts/benchmark_models.sh qwen3.5:4b gemma3:4b`.
 
 ## Notes
 
 - The bootstrap script assumes an AI HAT+ 2 and installs the Hailo-10H package path.
+- `hailo-ollama` is not part of the base `hailo-h10-all` metapackage; it is installed separately from the Hailo GenAI package.
 - The Nginx config is optional but recommended if other services on the LAN should consume the API through a stable endpoint.
 - Document querying is intentionally designed as a retrieval layer on top of the model, not as raw file uploads to the base model.

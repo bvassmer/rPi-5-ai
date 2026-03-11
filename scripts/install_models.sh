@@ -20,6 +20,18 @@ Options:
 EOF
 }
 
+fail_with_server_help() {
+  cat >&2 <<EOF
+Unable to reach the local Hailo Ollama API at ${OLLAMA_API_URL}.
+
+Before pulling models, make sure you have:
+1. Installed the Hailo GenAI package with ./scripts/install_hailo_ollama.sh
+2. Started the service with: sudo systemctl enable --now hailo-ai-appliance.service
+3. Verified the API with: curl ${OLLAMA_API_URL}/api/tags
+EOF
+  exit 1
+}
+
 pull_model() {
   local model="$1"
   echo "Pulling ${model}..."
@@ -30,7 +42,9 @@ pull_model() {
 }
 
 check_server() {
-  curl --silent --show-error --fail "${OLLAMA_API_URL}/api/tags" >/dev/null
+  if ! curl --silent --show-error --fail "${OLLAMA_API_URL}/api/tags" >/dev/null; then
+    fail_with_server_help
+  fi
 }
 
 parse_args() {

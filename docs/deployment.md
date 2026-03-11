@@ -23,7 +23,47 @@ sudo ./scripts/setup_pi.sh
 
 This script updates the system, installs the Hailo AI HAT+ 2 runtime bundle, installs support packages, and stages the service and proxy configuration.
 
-## 4. Install Models
+## 4. Reboot And Verify The Device
+
+Run:
+
+```bash
+sudo reboot
+```
+
+After the Pi comes back up, verify the Hailo-10H is detected:
+
+```bash
+hailortcli fw-control identify
+```
+
+## 5. Install Hailo Ollama
+
+Run:
+
+```bash
+./scripts/install_hailo_ollama.sh
+```
+
+This installs the Hailo GenAI package that provides `hailo-ollama`, which is required before the local API on port 8000 exists.
+
+## 6. Enable And Start The Service
+
+Run:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now hailo-ai-appliance.service
+```
+
+Check status:
+
+```bash
+systemctl status hailo-ai-appliance.service
+curl http://127.0.0.1:8000/api/tags
+```
+
+## 7. Install Models
 
 Run:
 
@@ -43,29 +83,13 @@ To also pull the stretch target:
 ./scripts/install_models.sh --include-9b
 ```
 
-## 5. Enable the Service
-
-If the bootstrap script did not enable the unit automatically, run:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now hailo-ai-appliance.service
-```
-
-Check status:
-
-```bash
-systemctl status hailo-ai-appliance.service
-curl http://127.0.0.1:8000/api/tags
-```
-
-## 6. Optionally Expose Through Nginx
+## 8. Optionally Expose Through Nginx
 
 1. Copy `config/nginx/ai-appliance.conf` into the Nginx sites configuration.
 2. Adjust the allowed LAN CIDR.
 3. Reload Nginx.
 
-## 7. Benchmark Before Finalizing the Model
+## 9. Benchmark Before Finalizing the Model
 
 Run:
 
