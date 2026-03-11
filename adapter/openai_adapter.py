@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from typing import Any, AsyncGenerator
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+
+
+BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("OPENAI_ADAPTER_TIMEOUT_SECONDS", "120"))
+
+app = FastAPI(title="Hailo OpenAI Adapter", version="0.1.0")
+
+
+def _now_ts() -> int:
+    return int(time.time())
+
+
+def _openai_chat_response(model: str, content: str, finish_reason: str = "stop") -> dict[str, Any]:
+    return {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
+        "object": "chat.completion",
+        "created": _now_ts(),
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": finish_reason,
+            }
+        ],
+    }
+
+
+def _openai_chunk(model: str, content: str, finish_reason: str | None = None) -> dict[str, Any]:
+    delta: dict[str, Any] = {"content": content}
+    return {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
+        "object": "chat.completion.chunk",
+        "created": _now_ts(),
+        "model": model,
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+    }
+
+
+def _messages_to_prompt(messages: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    for msg in messages:
+        role = str(msg.get("role", "user")).strip()
+        content = str(msg.get("content", "")).strip()
+        if content:
+            lines.append(f"{role.upper()}: {content}")
+    lines.append("ASSISTANT:")
+    return "\n\n".join(lines)
+
+
+def _extract_text(payload: dict[str, Any]) -> str:
+    if isinstance(payload.get("message"), dict):
+        return str(payload["message"].get("content", ""))
+    return str(payload.get("response", ""))
+
+
+async def _get_installed_models(client: httpx.AsyncClient) -> list[str]:
+    try:
+        response = await client.get(f"{BACKEND_BASE_URL}/api/tags")
+        response.raise_for_status()
+        data = response.json()
+    except Exception as exc:  # pragma: no cover
+        raise HTTPException(status_code=503, detail=f"Unable to query backend model tags: {exc}")
+    return [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+
+
+async def _call_backend_chat(
+    client: httpx.AsyncClient,
+    model: str,
+    messages: list[dict[str, Any]],
+    temperature: float,
+    top_p: float,
+    stream: bool,
+) -> httpx.Response:
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": stream,
+        "options": {"temperature": temperature, "top_p": top_p},
+    }
+    return await client.post(f"{BACKEND_BASE_URL}/api/chat", json=payload)
+
+
+async def _call_backend_generate(
+    client: httpx.AsyncClient,
+    model: str,
+    messages: list[dict[str, Any]],
+    temperature: float,
+    top_p: float,
+    stream: bool,
+) -> httpx.Response:
+    payload = {
+        "model": model,
+        "prompt": _messages_to_prompt(messages),
+        "stream": stream,
+        "options": {"temperature": temperature, "top_p": top_p},
+    }
+    return await client.post(f"{BACKEND_BASE_URL}/api/generate", json=payload)
+
+
+@app.get("/health")
+async def health() -> JSONResponse:
+    return JSONResponse({"status": "ok", "backend": BACKEND_BASE_URL})
+
+
+@app.get("/v1/models")
+@app.get("/models")
+async def list_models() -> JSONResponse:
+    timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        models = await _get_installed_models(client)
+    return JSONResponse(
+        {
+            "object": "list",
+            "data": [
+                {"id": model, "object": "model", "owned_by": "hailo-local", "created": _now_ts()}
+                for model in models
+            ],
+        }
+    )
+
+
+@app.post("/v1/chat/completions")
+async def chat_completions(body: dict[str, Any]) -> JSONResponse | StreamingResponse:
+    model = str(body.get("model", "")).strip()
+    messages = body.get("messages", [])
+    stream = bool(body.get("stream", False))
+    temperature = float(body.get("temperature", 0.2))
+    top_p = float(body.get("top_p", 0.9))
+
+    if not model:
+        raise HTTPException(status_code=400, detail="model is required")
+    if not isinstance(messages, list) or not messages:
+        raise HTTPException(status_code=400, detail="messages must be a non-empty list")
+
+    timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        installed = await _get_installed_models(client)
+        if model not in installed:
+            raise HTTPException(status_code=404, detail=f"model '{model}' not found")
+
+        if stream:
+
+            async def event_stream() -> AsyncGenerator[str, None]:
+                # Prefer /api/chat stream, fallback to /api/generate stream if needed.
+                for path, payload in (
+                    (
+                        "/api/chat",
+                        {
+                            "model": model,
+                            "messages": messages,
+                            "stream": True,
+                            "options": {"temperature": temperature, "top_p": top_p},
+                        },
+                    ),
+                    (
+                        "/api/generate",
+                        {
+                            "model": model,
+                            "prompt": _messages_to_prompt(messages),
+                            "stream": True,
+                            "options": {"temperature": temperature, "top_p": top_p},
+                        },
+                    ),
+                ):
+                    try:
+                        async with client.stream("POST", f"{BACKEND_BASE_URL}{path}", json=payload) as res:
+                            if res.status_code >= 400:
+                                continue
+                            async for line in res.aiter_lines():
+                                line = line.strip()
+                                if not line:
+                                    continue
+                                try:
+                                    item = json.loads(line)
+                                except json.JSONDecodeError:
+                                    continue
+                                chunk_text = _extract_text(item)
+                                if chunk_text:
+                                    yield f"data: {json.dumps(_openai_chunk(model, chunk_text))}\n\n"
+                                if item.get("done"):
+                                    yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                                    yield "data: [DONE]\n\n"
+                                    return
+                    except Exception:
+                        continue
+
+                err = {
+                    "error": {
+                        "message": "No working backend streaming endpoint available",
+                        "type": "backend_error",
+                        "code": "backend_unavailable",
+                    }
+                }
+                yield f"data: {json.dumps(err)}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+        # Non-streaming path
+        response = await _call_backend_chat(client, model, messages, temperature, top_p, False)
+        if response.status_code >= 400:
+            response = await _call_backend_generate(client, model, messages, temperature, top_p, False)
+            if response.status_code >= 400:
+                detail = response.text
+                raise HTTPException(status_code=502, detail=f"backend request failed: {detail}")
+
+        payload = response.json()
+        text = _extract_text(payload)
+        openai_payload = _openai_chat_response(model, text)
+
+        # Populate usage when backend returns token counters.
+        prompt_tokens = int(payload.get("prompt_eval_count") or 0)
+        completion_tokens = int(payload.get("eval_count") or 0)
+        if prompt_tokens or completion_tokens:
+            openai_payload["usage"] = {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+            }
+
+        return JSONResponse(openai_payload)

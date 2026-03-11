@@ -89,7 +89,35 @@ To also pull the stretch target:
 2. Adjust the allowed LAN CIDR.
 3. Reload Nginx.
 
-## 9. Benchmark Before Finalizing the Model
+## 9. Install OpenAI-Compatible Adapter
+
+Run:
+
+```bash
+sudo ./scripts/install_openai_adapter.sh
+```
+
+Verify locally:
+
+```bash
+curl http://127.0.0.1:8100/health
+curl http://127.0.0.1:8100/v1/models
+```
+
+Verify through Nginx/LAN endpoint:
+
+```bash
+curl http://<pi-lan-ip>/v1/models
+curl http://<pi-lan-ip>/v1/chat/completions \
+	-H 'Content-Type: application/json' \
+	-d '{
+		"model": "qwen2.5-instruct:1.5b",
+		"messages": [{"role": "user", "content": "Summarize tornado risk today."}],
+		"stream": false
+	}'
+```
+
+## 10. Benchmark Before Finalizing the Model
 
 Run:
 
@@ -104,3 +132,23 @@ To benchmark only specific installed models:
 ```
 
 The script queries `/hailo/v1/list`, runs a small summarization/comprehension prompt suite through `/api/generate`, and writes raw responses plus per-model summaries under `benchmarks/hailo/`.
+
+## 11. Enable Boot Autostart For AI Components
+
+Run:
+
+```bash
+sudo ./scripts/enable_ai_tools_autostart.sh
+```
+
+This enables and restarts all required services:
+
+- `hailo-ai-appliance.service`
+- `hailo-openai-adapter.service`
+- `nginx.service`
+
+If you only want to enable services at boot without restarting now:
+
+```bash
+sudo ./scripts/enable_ai_tools_autostart.sh --enable-only
+```
