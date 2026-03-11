@@ -133,8 +133,8 @@ async def list_models() -> JSONResponse:
     )
 
 
-@app.post("/v1/chat/completions")
-async def chat_completions(body: dict[str, Any]) -> JSONResponse | StreamingResponse:
+@app.post("/v1/chat/completions", response_model=None)
+async def chat_completions(body: dict[str, Any]) -> Any:
     model = str(body.get("model", "")).strip()
     messages = body.get("messages", [])
     stream = bool(body.get("stream", False))
