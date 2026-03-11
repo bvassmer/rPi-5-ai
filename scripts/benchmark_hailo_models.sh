@@ -4,7 +4,10 @@ set -euo pipefail
 
 BASE_API_URL="${BASE_API_URL:-http://127.0.0.1:8000}"
 HAILO_LIST_URL="${HAILO_LIST_URL:-${BASE_API_URL}/hailo/v1/list}"
+TAGS_URL="${TAGS_URL:-${BASE_API_URL}/api/tags}"
 GENERATE_URL="${GENERATE_URL:-${BASE_API_URL}/api/generate}"
+API_CHAT_URL="${API_CHAT_URL:-${BASE_API_URL}/api/chat}"
+OPENAI_CHAT_URL="${OPENAI_CHAT_URL:-${BASE_API_URL}/v1/chat/completions}"
 HAILO_GENERATE_URL="${HAILO_GENERATE_URL:-${BASE_API_URL}/hailo/v1/generate}"
 HAILO_CHAT_URL="${HAILO_CHAT_URL:-${BASE_API_URL}/hailo/v1/chat/completions}"
 OUTPUT_DIR="${OUTPUT_DIR:-benchmarks/hailo}"
@@ -33,7 +36,10 @@ Examples:
 
 Environment variables:
   BASE_API_URL   Base Hailo API URL (default: http://127.0.0.1:8000)
+  TAGS_URL       Installed model tags endpoint (default: /api/tags)
   GENERATE_URL   Ollama-compatible generate endpoint (default: /api/generate)
+  API_CHAT_URL   Ollama-compatible chat endpoint (default: /api/chat)
+  OPENAI_CHAT_URL OpenAI chat-completions endpoint (default: /v1/chat/completions)
   HAILO_GENERATE_URL Hailo generate endpoint (default: /hailo/v1/generate)
   HAILO_CHAT_URL Hailo chat-completions endpoint (default: /hailo/v1/chat/completions)
   OUTPUT_DIR     Directory for raw benchmark responses (default: benchmarks/hailo)
@@ -59,7 +65,11 @@ check_server() {
 }
 
 get_installed_models() {
-  curl --silent --show-error --fail "$HAILO_LIST_URL" | jq -r '.models[]'
+  curl --silent --show-error --fail "$TAGS_URL" | jq -r '.models[]?.name // empty'
+}
+
+get_hailo_catalog_models() {
+  curl --silent --show-error --fail "$HAILO_LIST_URL" | jq -r '.models[]? // empty'
 }
 
 prompt_text() {
@@ -217,6 +227,44 @@ invoke_hailo_generate() {
     "$HAILO_GENERATE_URL"
 }
 
+invoke_api_chat() {
+  local model="$1"
+  local prompt="$2"
+  local payload
+
+  payload="$(jq -n \
+    --arg model "$model" \
+    --arg prompt "$prompt" \
+    --argjson temperature "$TEMPERATURE" \
+    --argjson top_p "$TOP_P" \
+    '{model: $model, messages: [{role: "user", content: $prompt}], stream: false, options: {temperature: $temperature, top_p: $top_p}}')"
+
+  curl --silent --show-error --fail \
+    -H 'Content-Type: application/json' \
+    -d "$payload" \
+    -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
+    "$API_CHAT_URL"
+}
+
+invoke_openai_chat() {
+  local model="$1"
+  local prompt="$2"
+  local payload
+
+  payload="$(jq -n \
+    --arg model "$model" \
+    --arg prompt "$prompt" \
+    --argjson temperature "$TEMPERATURE" \
+    --argjson top_p "$TOP_P" \
+    '{model: $model, messages: [{role: "user", content: $prompt}], temperature: $temperature, top_p: $top_p, stream: false}')"
+
+  curl --silent --show-error --fail \
+    -H 'Content-Type: application/json' \
+    -d "$payload" \
+    -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
+    "$OPENAI_CHAT_URL"
+}
+
 invoke_hailo_chat() {
   local model="$1"
   local prompt="$2"
@@ -243,6 +291,12 @@ probe_mode() {
   local err
 
   case "$mode" in
+    openai_chat)
+      response="$(invoke_openai_chat "$model" "ping")" || return 1
+      ;;
+    api_chat)
+      response="$(invoke_api_chat "$model" "ping")" || return 1
+      ;;
     ollama_generate)
       response="$(invoke_ollama_generate "$model" "ping")" || return 1
       ;;
@@ -270,6 +324,16 @@ probe_mode() {
 detect_inference_mode() {
   local model="$1"
 
+  if probe_mode "openai_chat" "$model"; then
+    INFERENCE_MODE="openai_chat"
+    return
+  fi
+
+  if probe_mode "api_chat" "$model"; then
+    INFERENCE_MODE="api_chat"
+    return
+  fi
+
   if probe_mode "hailo_generate" "$model"; then
     INFERENCE_MODE="hailo_generate"
     return
@@ -286,8 +350,8 @@ detect_inference_mode() {
   fi
 
   echo "Unable to find a working inference endpoint for model '$model'." >&2
-  echo "Tried: $GENERATE_URL, $HAILO_GENERATE_URL, $HAILO_CHAT_URL" >&2
-  echo "Tip: verify manually with curl against /hailo/v1/chat/completions or /hailo/v1/generate." >&2
+  echo "Tried: $OPENAI_CHAT_URL, $API_CHAT_URL, $HAILO_GENERATE_URL, $HAILO_CHAT_URL, $GENERATE_URL" >&2
+  echo "Tip: verify manually with curl against /api/chat or /v1/chat/completions." >&2
   exit 1
 }
 
@@ -296,6 +360,12 @@ invoke_model() {
   local prompt="$2"
 
   case "$INFERENCE_MODE" in
+    openai_chat)
+      invoke_openai_chat "$model" "$prompt"
+      ;;
+    api_chat)
+      invoke_api_chat "$model" "$prompt"
+      ;;
     ollama_generate)
       invoke_ollama_generate "$model" "$prompt"
       ;;
@@ -363,10 +433,16 @@ run_benchmark() {
 
       request_ns="$(ns_from_seconds "$curl_time_total")"
 
-      total_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.total_duration // 0')")"
-      eval_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.eval_duration // 0')")"
-      eval_count="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.eval_count // .usage.completion_tokens // .output_tokens // .token_count // 0')")"
-      load_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r '.load_duration // 0')")"
+      if ! is_valid_json "$response"; then
+        failure_count=$((failure_count + 1))
+        printf '  %-20s FAILED (non-JSON response)\n' "$prompt_id" >&2
+        continue
+      fi
+
+      total_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r 'if type=="object" then (.total_duration // 0) else 0 end')")"
+      eval_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r 'if type=="object" then (.eval_duration // 0) else 0 end')")"
+      eval_count="$(json_number_or_zero "$(printf '%s' "$response" | jq -r 'if type=="object" then (.eval_count // .usage.completion_tokens // .output_tokens // .token_count // 0) else 0 end')")"
+      load_ns="$(json_number_or_zero "$(printf '%s' "$response" | jq -r 'if type=="object" then (.load_duration // 0) else 0 end')")"
 
       if [[ "$total_ns" == "0" ]]; then
         total_ns="$request_ns"
@@ -377,7 +453,7 @@ run_benchmark() {
       fi
 
       if [[ "$eval_count" == "0" ]]; then
-        response_text="$(printf '%s' "$response" | jq -r '.response // .output // .choices[0].message.content // empty')"
+        response_text="$(printf '%s' "$response" | jq -r 'if type=="object" then (.response // .output // .choices[0]?.message?.content // .choices[0]?.text // empty) else "" end')"
         approx_eval_count="$(printf '%s' "$response_text" | word_count)"
         eval_count="$(json_number_or_zero "$approx_eval_count")"
       fi
@@ -443,6 +519,7 @@ print_scoreboard() {
 
 main() {
   local -a models
+  local -a catalog_models
   local summary_file
 
   if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
@@ -460,7 +537,14 @@ main() {
   fi
 
   if [[ ${#models[@]} -eq 0 ]]; then
-    echo "No Hailo models found at $HAILO_LIST_URL" >&2
+    mapfile -t catalog_models < <(get_hailo_catalog_models)
+    echo "No installed models found at $TAGS_URL." >&2
+    if [[ ${#catalog_models[@]} -gt 0 ]]; then
+      echo "Hailo catalog models are available at $HAILO_LIST_URL, but not installed in the serving runtime." >&2
+      echo "Install at least one model before benchmarking, for example:" >&2
+      echo "  curl -s ${BASE_API_URL}/api/pull -H 'Content-Type: application/json' -d '{\"model\":\"qwen2.5-instruct:1.5b\",\"stream\":false}'" >&2
+      echo "Then verify with: curl -s ${TAGS_URL} | jq ." >&2
+    fi
     exit 1
   fi
 
