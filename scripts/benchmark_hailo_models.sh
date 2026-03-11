@@ -326,8 +326,14 @@ probe_mode() {
     return 1
   fi
 
+  # Endpoint probing should validate endpoint availability, not model availability.
+  # A valid endpoint can still return JSON errors such as "model not found".
   err="$(extract_error_message "$response")"
-  [[ -z "$err" ]]
+  if [[ -n "$err" ]]; then
+    return 0
+  fi
+
+  return 0
 }
 
 detect_inference_mode() {
@@ -472,6 +478,38 @@ run_single_prompt_compare() {
 
   echo
   echo "Single prompt comparison file: $compare_file"
+}
+
+get_installed_model_set() {
+  get_installed_models | sort -u
+}
+
+check_requested_models_installed() {
+  local -a requested=("$@")
+  local -a installed
+  local -a missing=()
+  local model
+
+  mapfile -t installed < <(get_installed_model_set)
+
+  for model in "${requested[@]}"; do
+    if ! printf '%s\n' "${installed[@]}" | grep -Fxq "$model"; then
+      missing+=("$model")
+    fi
+  done
+
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    return 0
+  fi
+
+  echo "The following requested models are not installed in ${TAGS_URL}:" >&2
+  printf '  - %s\n' "${missing[@]}" >&2
+  echo "Install them first, for example:" >&2
+  for model in "${missing[@]}"; do
+    echo "  curl -s ${BASE_API_URL}/api/pull -H 'Content-Type: application/json' -d '{\"model\":\"${model}\",\"stream\":false}'" >&2
+  done
+  echo "Then verify with: curl -s ${TAGS_URL} | jq ." >&2
+  exit 1
 }
 
 run_benchmark() {
@@ -646,6 +684,7 @@ main() {
 
   if [[ ${#requested_models[@]} -gt 0 ]]; then
     models=("${requested_models[@]}")
+    check_requested_models_installed "${models[@]}"
   else
     mapfile -t models < <(get_installed_models)
   fi
