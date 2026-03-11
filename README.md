@@ -17,7 +17,8 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 - `scripts/setup_pi.sh`: bootstrap script for the Pi host.
 - `scripts/install_hailo_ollama.sh`: install the Hailo GenAI package that provides `hailo-ollama`.
 - `scripts/install_models.sh`: pull primary and fallback models.
-- `scripts/benchmark_models.sh`: compare candidate models using the local API.
+- `scripts/benchmark_models.sh`: compare specific candidate models with a single prompt.
+- `scripts/benchmark_hailo_models.sh`: benchmark installed Hailo models automatically across a small prompt suite.
 - `config/systemd/hailo-ai-appliance.service`: startup unit for `hailo-ollama`.
 - `config/nginx/ai-appliance.conf`: reverse proxy sample for LAN exposure.
 - `env/ai-appliance.env.example`: environment file template for the service unit.
@@ -38,7 +39,7 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 5. Run `./scripts/install_hailo_ollama.sh`.
 6. Start the service with `sudo systemctl start hailo-ai-appliance.service`.
 7. Run `./scripts/install_models.sh`.
-8. Run `./scripts/benchmark_models.sh qwen3.5:4b gemma3:4b`.
+8. Run `./scripts/benchmark_hailo_models.sh`.
 
 ## Notes
 

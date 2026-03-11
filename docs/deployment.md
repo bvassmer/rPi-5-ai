@@ -94,13 +94,13 @@ To also pull the stretch target:
 Run:
 
 ```bash
-./scripts/benchmark_models.sh qwen3.5:4b gemma3:4b
+./scripts/benchmark_hailo_models.sh
 ```
 
-Then, if you want to test the larger option:
+To benchmark only specific installed models:
 
 ```bash
-./scripts/benchmark_models.sh qwen3.5:4b qwen3.5:9b
+./scripts/benchmark_hailo_models.sh qwen2.5-instruct:1.5b llama3.2:3b
 ```
 
-Do not promote `qwen3.5:9b` to production unless latency, temperature, and stability are acceptable under sustained load.
+The script queries `/hailo/v1/list`, runs a small summarization/comprehension prompt suite through `/api/generate`, and writes raw responses plus per-model summaries under `benchmarks/hailo/`.
