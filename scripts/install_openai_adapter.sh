@@ -7,6 +7,9 @@ ADAPTER_SRC_DIR="$REPO_ROOT/adapter"
 TARGET_DIR="/opt/hailo-openai-adapter"
 SYSTEMD_SOURCE="$REPO_ROOT/config/systemd/hailo-openai-adapter.service"
 SYSTEMD_TARGET="/etc/systemd/system/hailo-openai-adapter.service"
+NGINX_SOURCE="$REPO_ROOT/config/nginx/ai-appliance.conf"
+NGINX_TARGET="/etc/nginx/sites-available/ai-appliance.conf"
+NGINX_ENABLED_TARGET="/etc/nginx/sites-enabled/ai-appliance.conf"
 
 require_root() {
   if [[ "${EUID}" -ne 0 ]]; then
@@ -49,6 +52,20 @@ install_service() {
   systemctl enable --now hailo-openai-adapter.service
 }
 
+install_nginx_config() {
+  if [[ ! -f "$NGINX_SOURCE" ]]; then
+    return
+  fi
+
+  install -d -m 0755 /etc/nginx/sites-available /etc/nginx/sites-enabled
+  install -m 0644 "$NGINX_SOURCE" "$NGINX_TARGET"
+  ln -sf "$NGINX_TARGET" "$NGINX_ENABLED_TARGET"
+  rm -f /etc/nginx/sites-enabled/default
+  nginx -t
+  systemctl enable nginx
+  systemctl restart nginx
+}
+
 print_next_steps() {
   cat <<'EOF'
 OpenAI adapter installed.
@@ -57,6 +74,8 @@ Verify:
 1. systemctl status hailo-openai-adapter.service
 2. curl http://127.0.0.1:8100/health
 3. curl http://127.0.0.1:8100/v1/models
+4. curl http://<pi-lan-hostname-or-ip>/health
+5. curl http://<pi-lan-hostname-or-ip>/v1/models
 EOF
 }
 
@@ -67,6 +86,7 @@ main() {
   install_adapter_files
   setup_venv
   install_service
+  install_nginx_config
   print_next_steps
 }
 
