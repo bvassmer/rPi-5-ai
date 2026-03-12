@@ -196,8 +196,6 @@ async def _call_backend_chat(
         "model": model,
         "messages": normalized_messages,
         "stream": stream,
-        "temperature": temperature,
-        "top_p": top_p,
     }
     return await client.post(f"{BACKEND_BASE_URL}/api/chat", json=payload)
 
