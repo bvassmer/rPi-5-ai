@@ -19,6 +19,59 @@ REQUEST_TIMEOUT_SECONDS = float(os.getenv("OPENAI_ADAPTER_TIMEOUT_SECONDS", "120
 app = FastAPI(title="Hailo OpenAI Adapter", version="0.1.0")
 
 
+def _normalize_role(role: Any) -> str:
+    normalized = str(role or "user").strip().lower()
+    if normalized == "developer":
+        return "system"
+    if normalized in {"system", "user", "assistant", "tool"}:
+        return normalized
+    return "user"
+
+
+def _content_part_to_text(part: Any) -> str:
+    if isinstance(part, str):
+        return part.strip()
+
+    if isinstance(part, dict):
+        part_type = str(part.get("type", "")).strip().lower()
+
+        if part_type in {"text", "input_text", "output_text"}:
+            return str(part.get("text") or part.get("content") or "").strip()
+
+        if part_type in {"image_url", "input_image", "image"}:
+            image_url = part.get("image_url") or part.get("url") or part.get("image")
+            if isinstance(image_url, dict):
+                url = str(image_url.get("url") or "").strip()
+            else:
+                url = str(image_url or "").strip()
+            return f"[image: {url}]" if url else "[image]"
+
+        if "text" in part or "content" in part:
+            return str(part.get("text") or part.get("content") or "").strip()
+
+    return str(part or "").strip()
+
+
+def _normalize_content(content: Any) -> str:
+    if isinstance(content, list):
+        parts = [_content_part_to_text(part) for part in content]
+        return "\n".join(part for part in parts if part)
+    return _content_part_to_text(content)
+
+
+def _normalize_messages(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    normalized_messages: list[dict[str, str]] = []
+    for msg in messages:
+        content = _normalize_content(msg.get("content", ""))
+        normalized_messages.append(
+            {
+                "role": _normalize_role(msg.get("role", "user")),
+                "content": content,
+            }
+        )
+    return normalized_messages
+
+
 def _now_ts() -> int:
     return int(time.time())
 
@@ -52,9 +105,9 @@ def _openai_chunk(model: str, content: str, finish_reason: str | None = None) ->
 
 def _messages_to_prompt(messages: list[dict[str, Any]]) -> str:
     lines: list[str] = []
-    for msg in messages:
-        role = str(msg.get("role", "user")).strip()
-        content = str(msg.get("content", "")).strip()
+    for msg in _normalize_messages(messages):
+        role = msg["role"]
+        content = msg["content"]
         if content:
             lines.append(f"{role.upper()}: {content}")
     lines.append("ASSISTANT:")
@@ -85,9 +138,10 @@ async def _call_backend_chat(
     top_p: float,
     stream: bool,
 ) -> httpx.Response:
+    normalized_messages = _normalize_messages(messages)
     payload = {
         "model": model,
-        "messages": messages,
+        "messages": normalized_messages,
         "stream": stream,
         "options": {"temperature": temperature, "top_p": top_p},
     }
@@ -146,6 +200,8 @@ async def chat_completions(body: dict[str, Any]) -> Any:
     if not isinstance(messages, list) or not messages:
         raise HTTPException(status_code=400, detail="messages must be a non-empty list")
 
+    normalized_messages = _normalize_messages(messages)
+
     timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS)
     async with httpx.AsyncClient(timeout=timeout) as client:
         installed = await _get_installed_models(client)
@@ -161,7 +217,7 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                         "/api/chat",
                         {
                             "model": model,
-                            "messages": messages,
+                            "messages": normalized_messages,
                             "stream": True,
                             "options": {"temperature": temperature, "top_p": top_p},
                         },
