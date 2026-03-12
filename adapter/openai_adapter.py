@@ -117,17 +117,6 @@ def _openai_chunk(
     }
 
 
-def _messages_to_prompt(messages: list[dict[str, Any]]) -> str:
-    lines: list[str] = []
-    for msg in _normalize_messages(messages):
-        role = msg["role"]
-        content = msg["content"]
-        if content:
-            lines.append(f"{role.upper()}: {content}")
-    lines.append("ASSISTANT:")
-    return "\n\n".join(lines)
-
-
 def _extract_text(payload: dict[str, Any]) -> str:
     if isinstance(payload.get("message"), dict):
         return str(payload["message"].get("content", ""))
@@ -210,23 +199,6 @@ async def _call_backend_chat(
         "options": {"temperature": temperature, "top_p": top_p},
     }
     return await client.post(f"{BACKEND_BASE_URL}/api/chat", json=payload)
-
-
-async def _call_backend_generate(
-    client: httpx.AsyncClient,
-    model: str,
-    messages: list[dict[str, Any]],
-    temperature: float,
-    top_p: float,
-    stream: bool,
-) -> httpx.Response:
-    payload = {
-        "model": model,
-        "prompt": _messages_to_prompt(messages),
-        "stream": stream,
-        "options": {"temperature": temperature, "top_p": top_p},
-    }
-    return await client.post(f"{BACKEND_BASE_URL}/api/generate", json=payload)
 
 
 @app.get("/health")
@@ -405,10 +377,8 @@ async def chat_completions(body: dict[str, Any]) -> Any:
         # Non-streaming path
         response = await _call_backend_chat(client, model, messages, temperature, top_p, False)
         if response.status_code >= 400:
-            response = await _call_backend_generate(client, model, messages, temperature, top_p, False)
-            if response.status_code >= 400:
-                detail = response.text
-                raise HTTPException(status_code=502, detail=f"backend request failed: {detail}")
+            detail = response.text
+            raise HTTPException(status_code=502, detail=f"backend chat request failed: {detail}")
 
         payload = response.json()
         text = _extract_text(payload)
