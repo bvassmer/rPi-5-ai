@@ -120,6 +120,32 @@ def _extract_text(payload: dict[str, Any]) -> str:
     return str(payload.get("response", ""))
 
 
+async def _iter_backend_json_stream(response: httpx.Response) -> AsyncGenerator[dict[str, Any], None]:
+    decoder = json.JSONDecoder()
+    buffer = ""
+
+    async for chunk in response.aiter_text():
+        if not chunk:
+            continue
+        buffer += chunk
+
+        while buffer:
+            stripped = buffer.lstrip()
+            if stripped is not buffer:
+                buffer = stripped
+            if not buffer:
+                break
+
+            try:
+                item, index = decoder.raw_decode(buffer)
+            except json.JSONDecodeError:
+                break
+
+            buffer = buffer[index:]
+            if isinstance(item, dict):
+                yield item
+
+
 async def _get_installed_models(client: httpx.AsyncClient) -> list[str]:
     try:
         response = await client.get(f"{BACKEND_BASE_URL}/api/tags")
@@ -236,14 +262,7 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                         async with client.stream("POST", f"{BACKEND_BASE_URL}{path}", json=payload) as res:
                             if res.status_code >= 400:
                                 continue
-                            async for line in res.aiter_lines():
-                                line = line.strip()
-                                if not line:
-                                    continue
-                                try:
-                                    item = json.loads(line)
-                                except json.JSONDecodeError:
-                                    continue
+                            async for item in _iter_backend_json_stream(res):
                                 chunk_text = _extract_text(item)
                                 if chunk_text:
                                     yield f"data: {json.dumps(_openai_chunk(model, chunk_text))}\n\n"
