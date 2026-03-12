@@ -278,6 +278,7 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                     },
                 ),
             ):
+                yielded_any = False
                 try:
                     async with client.stream("POST", f"{BACKEND_BASE_URL}{path}", json=payload) as res:
                         if res.status_code >= 400:
@@ -285,12 +286,25 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                         async for item in _iter_backend_json_stream(res):
                             chunk_text = _extract_text(item)
                             if chunk_text:
+                                yielded_any = True
                                 yield f"data: {json.dumps(_openai_chunk(model, chunk_text))}\n\n"
                             if item.get("done"):
                                 yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
+
+                    # Some backend builds close the stream without an explicit
+                    # final done object. If we already streamed tokens, finish
+                    # gracefully instead of reporting backend_unavailable.
+                    if yielded_any:
+                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
                 except Exception:
+                    if yielded_any:
+                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
                     continue
 
         err = {
