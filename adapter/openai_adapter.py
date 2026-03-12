@@ -227,62 +227,88 @@ async def chat_completions(body: dict[str, Any]) -> Any:
         raise HTTPException(status_code=400, detail="messages must be a non-empty list")
 
     normalized_messages = _normalize_messages(messages)
-
     timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        installed = await _get_installed_models(client)
-        if model not in installed:
-            raise HTTPException(status_code=404, detail=f"model '{model}' not found")
 
-        if stream:
-
-            async def event_stream() -> AsyncGenerator[str, None]:
-                # Prefer /api/chat stream, fallback to /api/generate stream if needed.
-                for path, payload in (
-                    (
-                        "/api/chat",
-                        {
-                            "model": model,
-                            "messages": normalized_messages,
-                            "stream": True,
-                            "options": {"temperature": temperature, "top_p": top_p},
-                        },
-                    ),
-                    (
-                        "/api/generate",
-                        {
-                            "model": model,
-                            "prompt": _messages_to_prompt(messages),
-                            "stream": True,
-                            "options": {"temperature": temperature, "top_p": top_p},
-                        },
-                    ),
-                ):
-                    try:
-                        async with client.stream("POST", f"{BACKEND_BASE_URL}{path}", json=payload) as res:
-                            if res.status_code >= 400:
-                                continue
-                            async for item in _iter_backend_json_stream(res):
-                                chunk_text = _extract_text(item)
-                                if chunk_text:
-                                    yield f"data: {json.dumps(_openai_chunk(model, chunk_text))}\n\n"
-                                if item.get("done"):
-                                    yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
-                                    yield "data: [DONE]\n\n"
-                                    return
-                    except Exception:
-                        continue
-
+    async def event_stream() -> AsyncGenerator[str, None]:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            try:
+                installed = await _get_installed_models(client)
+            except HTTPException as exc:
                 err = {
                     "error": {
-                        "message": "No working backend streaming endpoint available",
+                        "message": str(exc.detail),
                         "type": "backend_error",
                         "code": "backend_unavailable",
                     }
                 }
                 yield f"data: {json.dumps(err)}\n\n"
                 yield "data: [DONE]\n\n"
+                return
 
+            if model not in installed:
+                err = {
+                    "error": {
+                        "message": f"model '{model}' not found",
+                        "type": "invalid_request_error",
+                        "code": "model_not_found",
+                    }
+                }
+                yield f"data: {json.dumps(err)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
+            # Prefer /api/chat stream, fallback to /api/generate stream if needed.
+            for path, payload in (
+                (
+                    "/api/chat",
+                    {
+                        "model": model,
+                        "messages": normalized_messages,
+                        "stream": True,
+                        "options": {"temperature": temperature, "top_p": top_p},
+                    },
+                ),
+                (
+                    "/api/generate",
+                    {
+                        "model": model,
+                        "prompt": _messages_to_prompt(messages),
+                        "stream": True,
+                        "options": {"temperature": temperature, "top_p": top_p},
+                    },
+                ),
+            ):
+                try:
+                    async with client.stream("POST", f"{BACKEND_BASE_URL}{path}", json=payload) as res:
+                        if res.status_code >= 400:
+                            continue
+                        async for item in _iter_backend_json_stream(res):
+                            chunk_text = _extract_text(item)
+                            if chunk_text:
+                                yield f"data: {json.dumps(_openai_chunk(model, chunk_text))}\n\n"
+                            if item.get("done"):
+                                yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
+                except Exception:
+                    continue
+
+        err = {
+            "error": {
+                "message": "No working backend streaming endpoint available",
+                "type": "backend_error",
+                "code": "backend_unavailable",
+            }
+        }
+        yield f"data: {json.dumps(err)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        installed = await _get_installed_models(client)
+        if model not in installed:
+            raise HTTPException(status_code=404, detail=f"model '{model}' not found")
+
+        if stream:
             return StreamingResponse(event_stream(), media_type="text/event-stream")
 
         # Non-streaming path
