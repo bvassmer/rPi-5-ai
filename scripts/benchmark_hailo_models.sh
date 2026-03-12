@@ -7,7 +7,6 @@ HAILO_LIST_URL="${HAILO_LIST_URL:-${BASE_API_URL}/hailo/v1/list}"
 TAGS_URL="${TAGS_URL:-${BASE_API_URL}/api/tags}"
 GENERATE_URL="${GENERATE_URL:-${BASE_API_URL}/api/generate}"
 API_CHAT_URL="${API_CHAT_URL:-${BASE_API_URL}/api/chat}"
-OPENAI_CHAT_URL="${OPENAI_CHAT_URL:-${BASE_API_URL}/v1/chat/completions}"
 HAILO_GENERATE_URL="${HAILO_GENERATE_URL:-${BASE_API_URL}/hailo/v1/generate}"
 HAILO_CHAT_URL="${HAILO_CHAT_URL:-${BASE_API_URL}/hailo/v1/chat/completions}"
 OUTPUT_DIR="${OUTPUT_DIR:-benchmarks/hailo}"
@@ -47,7 +46,6 @@ Environment variables:
   TAGS_URL       Installed model tags endpoint (default: /api/tags)
   GENERATE_URL   Ollama-compatible generate endpoint (default: /api/generate)
   API_CHAT_URL   Ollama-compatible chat endpoint (default: /api/chat)
-  OPENAI_CHAT_URL OpenAI chat-completions endpoint (default: /v1/chat/completions)
   HAILO_GENERATE_URL Hailo generate endpoint (default: /hailo/v1/generate)
   HAILO_CHAT_URL Hailo chat-completions endpoint (default: /hailo/v1/chat/completions)
   OUTPUT_DIR     Directory for raw benchmark responses (default: benchmarks/hailo)
@@ -255,25 +253,6 @@ invoke_api_chat() {
     "$API_CHAT_URL"
 }
 
-invoke_openai_chat() {
-  local model="$1"
-  local prompt="$2"
-  local payload
-
-  payload="$(jq -n \
-    --arg model "$model" \
-    --arg prompt "$prompt" \
-    --argjson temperature "$TEMPERATURE" \
-    --argjson top_p "$TOP_P" \
-    '{model: $model, messages: [{role: "user", content: $prompt}], temperature: $temperature, top_p: $top_p, stream: false}')"
-
-  curl --silent --show-error --fail \
-    -H 'Content-Type: application/json' \
-    -d "$payload" \
-    -w $'\n__CURL_TIME_TOTAL__:%{time_total}' \
-    "$OPENAI_CHAT_URL"
-}
-
 invoke_hailo_chat() {
   local model="$1"
   local prompt="$2"
@@ -300,9 +279,6 @@ probe_mode() {
   local err
 
   case "$mode" in
-    openai_chat)
-      response="$(invoke_openai_chat "$model" "ping")" || return 1
-      ;;
     api_chat)
       response="$(invoke_api_chat "$model" "ping")" || return 1
       ;;
@@ -339,11 +315,6 @@ probe_mode() {
 detect_inference_mode() {
   local model="$1"
 
-  if probe_mode "openai_chat" "$model"; then
-    INFERENCE_MODE="openai_chat"
-    return
-  fi
-
   if probe_mode "api_chat" "$model"; then
     INFERENCE_MODE="api_chat"
     return
@@ -365,8 +336,8 @@ detect_inference_mode() {
   fi
 
   echo "Unable to find a working inference endpoint for model '$model'." >&2
-  echo "Tried: $OPENAI_CHAT_URL, $API_CHAT_URL, $HAILO_GENERATE_URL, $HAILO_CHAT_URL, $GENERATE_URL" >&2
-  echo "Tip: verify manually with curl against /api/chat or /v1/chat/completions." >&2
+  echo "Tried: $API_CHAT_URL, $HAILO_GENERATE_URL, $HAILO_CHAT_URL, $GENERATE_URL" >&2
+  echo "Tip: verify manually with curl against /api/chat." >&2
   exit 1
 }
 
@@ -375,9 +346,6 @@ invoke_model() {
   local prompt="$2"
 
   case "$INFERENCE_MODE" in
-    openai_chat)
-      invoke_openai_chat "$model" "$prompt"
-      ;;
     api_chat)
       invoke_api_chat "$model" "$prompt"
       ;;

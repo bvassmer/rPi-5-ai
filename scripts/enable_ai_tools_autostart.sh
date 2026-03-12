@@ -4,7 +4,6 @@ set -euo pipefail
 
 SERVICES=(
   hailo-ai-appliance.service
-  hailo-openai-adapter.service
   nginx.service
 )
 
@@ -63,9 +62,8 @@ main() {
   done
 
   if [[ "$enable_only" -eq 0 ]]; then
-    # Start backend first so adapter can connect cleanly.
+    # Start backend first.
     systemctl restart hailo-ai-appliance.service
-    systemctl restart hailo-openai-adapter.service
     systemctl restart nginx.service
   fi
 

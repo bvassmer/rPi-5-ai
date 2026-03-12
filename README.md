@@ -17,12 +17,10 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 - `scripts/setup_pi.sh`: bootstrap script for the Pi host.
 - `scripts/install_hailo_ollama.sh`: install the Hailo GenAI package that provides `hailo-ollama`.
 - `scripts/install_models.sh`: pull primary and fallback models.
-- `scripts/install_openai_adapter.sh`: install OpenAI-compatible adapter service for LAN clients.
 - `scripts/enable_ai_tools_autostart.sh`: enable all AI services to start on boot.
 - `scripts/benchmark_models.sh`: compare specific candidate models with a single prompt.
 - `scripts/benchmark_hailo_models.sh`: benchmark installed Hailo models automatically across a small prompt suite.
 - `config/systemd/hailo-ai-appliance.service`: startup unit for `hailo-ollama`.
-- `config/systemd/hailo-openai-adapter.service`: startup unit for OpenAI-compatible adapter.
 - `config/nginx/ai-appliance.conf`: reverse proxy sample for LAN exposure.
 - `env/ai-appliance.env.example`: environment file template for the service unit.
 
@@ -42,8 +40,7 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 5. Run `./scripts/install_hailo_ollama.sh`.
 6. Start the service with `sudo systemctl start hailo-ai-appliance.service`.
 7. Run `./scripts/install_models.sh`.
-8. Run `sudo ./scripts/install_openai_adapter.sh`.
-9. Run `./scripts/benchmark_hailo_models.sh`.
+8. Run `./scripts/benchmark_hailo_models.sh`.
 
 ## Enable Boot Autostart
 
@@ -56,31 +53,11 @@ sudo ./scripts/enable_ai_tools_autostart.sh
 This enables and restarts:
 
 - `hailo-ai-appliance.service`
-- `hailo-openai-adapter.service`
 - `nginx.service`
-
-## OpenAI-Compatible API
-
-After installing the adapter, these LAN endpoints are available through Nginx:
-
-- `GET /v1/models`
-- `POST /v1/chat/completions`
-
-Example:
-
-```bash
-curl http://<pi-lan-ip>/v1/chat/completions \
-	-H 'Content-Type: application/json' \
-	-d '{
-		"model": "qwen2.5-instruct:1.5b",
-		"messages": [{"role": "user", "content": "Summarize today risk in 2 bullets."}],
-		"stream": false
-	}'
-```
 
 ## Notes
 
 - The bootstrap script assumes an AI HAT+ 2 and installs the Hailo-10H package path.
 - `hailo-ollama` is not part of the base `hailo-h10-all` metapackage; it is installed separately from the Hailo GenAI package.
-- The Nginx config is optional but recommended if other services on the LAN should consume the API through a stable endpoint.
+- The Nginx config is optional but recommended if other services on the LAN should consume the backend API through a stable endpoint.
 - Document querying is intentionally designed as a retrieval layer on top of the model, not as raw file uploads to the base model.
