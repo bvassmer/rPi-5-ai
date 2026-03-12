@@ -92,12 +92,24 @@ def _openai_chat_response(model: str, content: str, finish_reason: str = "stop")
     }
 
 
-def _openai_chunk(model: str, content: str, finish_reason: str | None = None) -> dict[str, Any]:
-    delta: dict[str, Any] = {"content": content}
+def _openai_chunk(
+    model: str,
+    content: str,
+    finish_reason: str | None = None,
+    *,
+    chunk_id: str | None = None,
+    role: str | None = None,
+    created: int | None = None,
+) -> dict[str, Any]:
+    delta: dict[str, Any] = {}
+    if role:
+        delta["role"] = role
+    if content or not role:
+        delta["content"] = content
     return {
-        "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
+        "id": chunk_id or f"chatcmpl-{uuid.uuid4().hex[:24]}",
         "object": "chat.completion.chunk",
-        "created": _now_ts(),
+        "created": created or _now_ts(),
         "model": model,
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
     }
@@ -231,6 +243,8 @@ async def chat_completions(body: dict[str, Any]) -> Any:
 
     async def event_stream() -> AsyncGenerator[str, None]:
         async with httpx.AsyncClient(timeout=timeout) as client:
+            stream_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+            created = _now_ts()
             try:
                 installed = await _get_installed_models(client)
             except HTTPException as exc:
@@ -256,6 +270,8 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                 yield f"data: {json.dumps(err)}\n\n"
                 yield "data: [DONE]\n\n"
                 return
+
+            yield f"data: {json.dumps(_openai_chunk(model, '', chunk_id=stream_id, role='assistant', created=created))}\n\n"
 
             # Prefer /api/chat stream, fallback to /api/generate stream if needed.
             for path, payload in (
@@ -287,9 +303,9 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                             chunk_text = _extract_text(item)
                             if chunk_text:
                                 yielded_any = True
-                                yield f"data: {json.dumps(_openai_chunk(model, chunk_text))}\n\n"
+                                yield f"data: {json.dumps(_openai_chunk(model, chunk_text, chunk_id=stream_id, created=created))}\n\n"
                             if item.get("done"):
-                                yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                                yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
 
@@ -297,12 +313,12 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                     # final done object. If we already streamed tokens, finish
                     # gracefully instead of reporting backend_unavailable.
                     if yielded_any:
-                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
                 except Exception:
                     if yielded_any:
-                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop'))}\n\n"
+                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
                         yield "data: [DONE]\n\n"
                         return
                     continue
