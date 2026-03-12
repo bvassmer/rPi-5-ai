@@ -42,7 +42,11 @@ def _normalize_role(role: Any) -> str:
     normalized = str(role or "user").strip().lower()
     if normalized == "developer":
         return "system"
-    if normalized in {"system", "user", "assistant", "tool"}:
+    # Hailo /api/chat does not reliably handle OpenAI "tool" role.
+    # Tool context is preserved in message content by _normalize_messages.
+    if normalized == "tool":
+        return "user"
+    if normalized in {"system", "user", "assistant"}:
         return normalized
     return "user"
 
