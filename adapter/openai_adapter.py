@@ -311,15 +311,6 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                         "options": {"temperature": temperature, "top_p": top_p},
                     },
                 ),
-                (
-                    "/api/generate",
-                    {
-                        "model": model,
-                        "prompt": _messages_to_prompt(messages),
-                        "stream": True,
-                        "options": {"temperature": temperature, "top_p": top_p},
-                    },
-                ),
             ):
                 yielded_any = False
                 try:
@@ -367,10 +358,7 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                     logger.warning("Backend stream exception: %s", last_backend_error)
                     continue
 
-            for path, call_backend in (
-                ("/api/chat", _call_backend_chat),
-                ("/api/generate", _call_backend_generate),
-            ):
+            for path, call_backend in (("/api/chat", _call_backend_chat),):
                 try:
                     response = await call_backend(client, model, messages, temperature, top_p, False)
                     if response.status_code >= 400:
