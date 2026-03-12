@@ -367,6 +367,35 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                     logger.warning("Backend stream exception: %s", last_backend_error)
                     continue
 
+            for path, call_backend in (
+                ("/api/chat", _call_backend_chat),
+                ("/api/generate", _call_backend_generate),
+            ):
+                try:
+                    response = await call_backend(client, model, messages, temperature, top_p, False)
+                    if response.status_code >= 400:
+                        detail = response.text.strip() or f"HTTP {response.status_code}"
+                        last_backend_error = _format_backend_error(path, detail)
+                        logger.warning("Backend non-stream fallback failed: %s", last_backend_error)
+                        continue
+
+                    payload = response.json()
+                    backend_error = _extract_backend_error(payload)
+                    if backend_error:
+                        last_backend_error = _format_backend_error(path, backend_error)
+                        logger.warning("Backend non-stream payload error: %s", last_backend_error)
+                        continue
+
+                    chunk_text = _extract_text(payload)
+                    yield f"data: {json.dumps(_openai_chunk(model, chunk_text, chunk_id=stream_id, created=created))}\n\n"
+                    yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+                except Exception as exc:
+                    last_backend_error = _format_backend_error(path, repr(exc))
+                    logger.warning("Backend non-stream exception: %s", last_backend_error)
+                    continue
+
         err = {
             "error": {
                 "message": last_backend_error or "No working backend streaming endpoint available",
