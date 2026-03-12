@@ -132,10 +132,18 @@ def _extract_backend_error(payload: dict[str, Any]) -> str | None:
     elif error:
         return str(error).strip()
 
-    for key in ("detail", "message"):
-        value = payload.get(key)
-        if value:
-            return str(value).strip()
+    detail = payload.get("detail")
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()
+    if isinstance(detail, dict):
+        nested = detail.get("message") or detail.get("error")
+        if nested:
+            return str(nested).strip()
+
+    # A normal /api/chat payload has message as an object, not an error.
+    message = payload.get("message")
+    if isinstance(message, str) and message.strip():
+        return message.strip()
 
     return None
 
@@ -235,7 +243,6 @@ async def chat_completions(body: dict[str, Any]) -> Any:
     if not isinstance(messages, list) or not messages:
         raise HTTPException(status_code=400, detail="messages must be a non-empty list")
 
-    normalized_messages = _normalize_messages(messages)
     timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS)
 
     async def event_stream() -> AsyncGenerator[str, None]:
@@ -271,63 +278,8 @@ async def chat_completions(body: dict[str, Any]) -> Any:
                 return
 
             yield f"data: {json.dumps(_openai_chunk(model, '', chunk_id=stream_id, role='assistant', created=created))}\n\n"
-
-            for path, payload in (
-                (
-                    "/api/chat",
-                    {
-                        "model": model,
-                        "messages": normalized_messages,
-                        "stream": True,
-                        "options": {"temperature": temperature, "top_p": top_p},
-                    },
-                ),
-            ):
-                yielded_any = False
-                try:
-                    async with client.stream("POST", f"{BACKEND_BASE_URL}{path}", json=payload) as res:
-                        if res.status_code >= 400:
-                            body = (await res.aread()).decode("utf-8", errors="replace").strip()
-                            last_backend_error = _format_backend_error(
-                                path,
-                                body or f"HTTP {res.status_code}",
-                            )
-                            logger.warning("Backend stream request failed: %s", last_backend_error)
-                            continue
-
-                        async for item in _iter_backend_json_stream(res):
-                            backend_error = _extract_backend_error(item)
-                            if backend_error:
-                                last_backend_error = _format_backend_error(path, backend_error)
-                                logger.warning("Backend stream payload error: %s", last_backend_error)
-                                break
-
-                            chunk_text = _extract_text(item)
-                            if chunk_text:
-                                yielded_any = True
-                                yield f"data: {json.dumps(_openai_chunk(model, chunk_text, chunk_id=stream_id, created=created))}\n\n"
-
-                            if item.get("done"):
-                                yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
-                                yield "data: [DONE]\n\n"
-                                return
-
-                    if yielded_any:
-                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
-
-                    if not last_backend_error:
-                        last_backend_error = _format_backend_error(path, "stream ended without yielding any tokens")
-                except Exception as exc:
-                    if yielded_any:
-                        yield f"data: {json.dumps(_openai_chunk(model, '', 'stop', chunk_id=stream_id, created=created))}\n\n"
-                        yield "data: [DONE]\n\n"
-                        return
-
-                    last_backend_error = _format_backend_error(path, repr(exc))
-                    logger.warning("Backend stream exception: %s", last_backend_error)
-                    continue
+            # Backend streaming is unstable on Hailo runtime. Use a non-stream
+            # backend request and emit synthetic SSE for OpenAI compatibility.
 
             for path, call_backend in (("/api/chat", _call_backend_chat),):
                 try:
