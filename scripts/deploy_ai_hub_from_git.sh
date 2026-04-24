@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/sh
 
-set -euo pipefail
+set -eu
 
 AI_HUB_DIR="${AI_HUB_DIR:-/home/bvassmer/dev/rPiAiHub}"
 DEFAULT_BRANCH="${DEFAULT_BRANCH:-main}"
