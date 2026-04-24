@@ -33,8 +33,8 @@ Benchmarks installed Hailo models automatically when no model names are provided
 
 Examples:
   ./scripts/benchmark_hailo_models.sh
-  ./scripts/benchmark_hailo_models.sh qwen2.5-instruct:1.5b llama3.2:3b
-  ./scripts/benchmark_hailo_models.sh --single-prompt "Summarize this incident update in 2 bullet points." qwen2.5-instruct:1.5b llama3.2:3b
+  ./scripts/benchmark_hailo_models.sh qwen3:1.7b qwen2.5:1.5b
+  ./scripts/benchmark_hailo_models.sh --single-prompt "Summarize this incident update in 2 bullet points." qwen3:1.7b qwen2.5:1.5b
 
 Options:
   --single-prompt TEXT   Prompt used for side-by-side output comparison.
@@ -663,7 +663,7 @@ main() {
     if [[ ${#catalog_models[@]} -gt 0 ]]; then
       echo "Hailo catalog models are available at $HAILO_LIST_URL, but not installed in the serving runtime." >&2
       echo "Install at least one model before benchmarking, for example:" >&2
-      echo "  curl -s ${BASE_API_URL}/api/pull -H 'Content-Type: application/json' -d '{\"model\":\"qwen2.5-instruct:1.5b\",\"stream\":false}'" >&2
+      echo "  curl -s ${BASE_API_URL}/api/pull -H 'Content-Type: application/json' -d '{\"model\":\"qwen3:1.7b\",\"stream\":false}'" >&2
       echo "Then verify with: curl -s ${TAGS_URL} | jq ." >&2
     fi
     exit 1

@@ -16,13 +16,15 @@ The system is a local AI appliance for the LAN. It is designed so that other ser
 ### 2. Inference Runtime
 
 - `hailo-ollama` is the core inference backend.
+- The supported runtime path is vendor `hailort` + `hailort-pcie-driver` 5.3.0 on Raspberry Pi OS.
 - Models are pulled and stored locally on the Pi.
-- The primary model is `qwen3.5:4b`.
+- The primary model is `qwen3:1.7b`.
 
 ### 3. Network Exposure
 
 - `hailo-ollama` runs locally on the Pi.
-- Nginx terminates the public-facing LAN endpoint and proxies requests to `127.0.0.1:8000`.
+- Nginx terminates the public-facing LAN endpoint on port `11434` and proxies requests to `127.0.0.1:8000`.
+- The weather-llm stack currently uses the Ollama-compatible `/api/*` routes on `11434` and does not require a separate adapter layer.
 - Access should stay LAN-only unless fronted by VPN or stronger authentication.
 
 ### 4. Document Query Path
@@ -38,10 +40,9 @@ This avoids depending on the base model alone for factual recall across arbitrar
 
 ## Model Strategy
 
-- Production default: `qwen3.5:4b`
-- Secondary benchmark candidate: `gemma3:4b`
-- Optional stretch candidate: `qwen3.5:9b`
-- Fallback: `qwen3.5:2b` or `qwen2.5:1.5b`
+- Production default on the current appliance: `qwen3:1.7b`
+- Secondary benchmark candidates: `deepseek_r1:1.5b` and `llama3.2:1b`
+- Rollback: keep `qwen2.5:1.5b` installed until the default is benchmarked and validated through the live weather stack
 
 ## Reliability Controls
 

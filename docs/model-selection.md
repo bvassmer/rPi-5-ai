@@ -1,43 +1,56 @@
 # Model Selection
 
-## Default Recommendation
+## Current Recommendation
 
-Use `qwen3.5:4b` as the first production model.
+Use `qwen3:1.7b` as the production default on the vendor Hailo 5.3.0 runtime.
 
 Why:
 
-- Multimodal input support for text and images
-- Smaller footprint than `qwen3.5:9b`
-- Better fit for reliability-first deployment on Raspberry Pi 5 + AI HAT+ 2
+- It is the best official chat model exposed by the current live ai-hub catalog.
+- It validates successfully on the current live appliance.
+- The current weather stack uses the Pi only for generation, so reliability matters more than theoretical model quality.
+- The previously documented qwen3.5 tags are not exposed by the official Hailo catalog on ai-hub.
+
+## Rollback Recommendation
+
+Keep `qwen2.5:1.5b` installed as the rollback model.
+
+Use it if the upgraded runtime regresses latency or correctness on live weather prompts.
 
 ## Candidate Models
 
-### `qwen3.5:4b`
+### `qwen3:1.7b`
 
-- Best default choice
-- Good balance of capability and operating margin
-
-### `qwen3.5:9b`
-
-- Higher-capability target on paper
-- Should be treated as experimental on this platform
-- Only keep it if benchmarks prove it stable and usable
-
-### `gemma3:4b`
-
-- Strong alternative benchmark candidate
-- Useful as a comparison point if Qwen prompt behavior is not what you want
-
-### `qwen3.5:2b`
-
-- Useful low-latency fallback
-- Lower quality, but safer if the system is thermally or memory constrained
+- Current production default
+- Best supported general-purpose model confirmed on the deployed appliance
 
 ### `qwen2.5:1.5b`
 
-- Small fallback option
-- Suitable when the primary multimodal model is too heavy for a given operating profile
+- Rollback baseline
+- Keep it installed until the weather stack has been smoke-tested end to end on `qwen3:1.7b`
+
+### `deepseek_r1:1.5b`
+
+- Useful reasoning-oriented comparison point
+- Not the primary answer-generation default for weather queries
+
+### `llama3.2:1b`
+
+- Benchmark candidate only on the current appliance
+- Smaller than the Qwen default, so use it only if you need lower memory pressure or a comparison point
 
 ## Selection Rule
 
-Pick the smallest model that reliably meets your quality bar on real requests from your own services. On this hardware, uptime and response consistency matter more than model leaderboard numbers.
+Pick the smallest officially supported model that reliably meets your quality bar on real requests from your own services. On this hardware, uptime and response consistency matter more than aspirational model size.
+
+## Embedding Model Requirement
+
+Do not assume the primary chat model also satisfies `/api/embed` for retrieval workloads.
+
+If you plan to use weather-llm-api search or indexing against this appliance:
+
+- pick an embedding-capable model separately
+- install it with `./scripts/install_models.sh --embed-model <embedding-model>`
+- validate it with `./scripts/validate_ollama_compatibility.sh --with-embed --embed-model <embedding-model>`
+
+Record the returned vector dimension before creating or reusing a Qdrant collection.

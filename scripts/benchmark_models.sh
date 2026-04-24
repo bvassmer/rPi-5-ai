@@ -11,8 +11,8 @@ usage() {
 Usage: ./scripts/benchmark_models.sh model [model ...]
 
 Examples:
-  ./scripts/benchmark_models.sh qwen3.5:4b gemma3:4b
-  ./scripts/benchmark_models.sh qwen3.5:4b qwen3.5:9b
+  ./scripts/benchmark_models.sh qwen3:1.7b qwen2.5:1.5b
+  ./scripts/benchmark_models.sh qwen3:1.7b deepseek_r1:1.5b
 EOF
 }
 
