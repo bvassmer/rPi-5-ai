@@ -217,4 +217,15 @@ sh ./scripts/deploy_ai_hub_from_git.sh nginx
 sh ./scripts/deploy_ai_hub_from_git.sh validate
 ```
 
+## Optional access to the `nws` local registry
+
+`ai-hub` itself is still deployed through Git plus systemd, not through Docker Compose images. If you need Docker on `ai-hub` to pull helper images from the LAN-local registry hosted on `nws`, configure trust explicitly:
+
+```bash
+cd /home/bvassmer/dev/rPiAiHub
+sudo ./scripts/configure_nws_registry_access.sh
+```
+
+This helper only adds `192.168.6.87:5000` as an insecure Docker registry endpoint on the host. It does not alter the appliance service or replace the standard deploy flow.
+
 The deploy wrapper leaves `/etc/default/hailo-ai-appliance` host-managed unless the file is missing, so local runtime overrides survive normal code deploys.

@@ -21,6 +21,18 @@ info() {
   echo ">>> $*"
 }
 
+section_start() {
+  date +%s
+}
+
+section_end() {
+  section_name="$1"
+  started_at="$2"
+  finished_at="$(date +%s)"
+  elapsed="$((finished_at - started_at))"
+  info "$section_name completed in ${elapsed}s"
+}
+
 fail() {
   echo "ERROR: $*" >&2
   exit 1
@@ -105,6 +117,8 @@ checkout_main() {
 }
 
 update_repo() {
+  started_at="$(section_start)"
+
   assert_checkout
   assert_clean_repo
 
@@ -112,6 +126,8 @@ update_repo() {
   git_with_key -C "$AI_HUB_DIR" fetch --prune origin
   checkout_main
   git_with_key -C "$AI_HUB_DIR" pull --ff-only origin "$DEFAULT_BRANCH"
+
+  section_end "Git update" "$started_at"
 }
 
 ensure_runtime_env() {
@@ -176,10 +192,14 @@ run_validator() {
 }
 
 run_validation() {
+  started_at="$(section_start)"
+
   validate_active_service hailo-ai-appliance.service
   validate_active_service nginx
   validate_proxy_tags
   run_validator
+
+  section_end "Validation" "$started_at"
 }
 
 main() {
@@ -210,6 +230,8 @@ main() {
   require_command curl
   require_command nginx
 
+  deploy_started_at="$(section_start)"
+
   if [ "$target" != "validate" ]; then
     check_github_auth
     update_repo
@@ -238,6 +260,7 @@ main() {
       ;;
   esac
 
+  section_end "Total deploy for $target" "$deploy_started_at"
   info "ai-hub deploy target '$target' completed successfully."
 }
 

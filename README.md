@@ -60,12 +60,22 @@ The standard steady-state deploy flow for `ai-hub` is now Git-based.
 
 The deploy wrapper updates the checkout from GitHub, applies the repo-managed systemd and nginx configuration, preserves `/etc/default/hailo-ai-appliance` as host-managed runtime state unless it is missing, and then validates both the proxy and the local Ollama-compatible appliance.
 
+`ai-hub` does not currently deploy application services from Docker images. The new local-registry workflow in `weather-llm-iac` applies to the containerized `nws` stack only. Keep `ai-hub` on the Git-plus-systemd wrapper path unless this repo is explicitly redesigned around containers.
+
 Available targets:
 
 - `sh ./scripts/deploy_ai_hub_from_git.sh full`
 - `sh ./scripts/deploy_ai_hub_from_git.sh appliance`
 - `sh ./scripts/deploy_ai_hub_from_git.sh nginx`
 - `sh ./scripts/deploy_ai_hub_from_git.sh validate`
+
+If you want `ai-hub` to trust the LAN-local registry on `nws` for future Docker-backed helper workloads, run:
+
+```bash
+sudo ./scripts/configure_nws_registry_access.sh
+```
+
+That helper only configures Docker registry trust. It does not change `hailo-ai-appliance.service`, nginx, or the main deploy wrapper.
 
 ## Enable Boot Autostart
 

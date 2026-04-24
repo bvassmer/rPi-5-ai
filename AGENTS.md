@@ -15,9 +15,12 @@
 
 - Push `rPi-5-ai` changes to GitHub before deploying.
 - Keep `/home/bvassmer/dev/rPiAiHub` as a Git checkout on `main`.
+- Do not sync files into `/home/bvassmer/dev/rPiAiHub` or directly overwrite `/etc` as the normal deploy path; update the live checkout from GitHub and let the wrapper apply repo-managed state.
 - Deploy from `/home/bvassmer/dev/rPiAiHub` with `sh ./scripts/deploy_ai_hub_from_git.sh full`.
 - If only nginx changed, use `sh ./scripts/deploy_ai_hub_from_git.sh nginx`.
+- If only the appliance service changed, use `sh ./scripts/deploy_ai_hub_from_git.sh appliance`.
 - Validate with `sh ./scripts/deploy_ai_hub_from_git.sh validate` or `./scripts/validate_ollama_compatibility.sh` on the Pi.
+- `ai-hub` is not currently deployed via Docker Compose images; the local registry on `nws` is optional infrastructure only and does not replace the systemd deploy path.
 
 ## Validation
 
