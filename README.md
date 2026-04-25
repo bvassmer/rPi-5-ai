@@ -36,6 +36,14 @@ This repository scaffolds a Raspberry Pi 5 + AI HAT+ 2 deployment that exposes a
 - Primary model: `qwen3:1.7b`.
 - Rollback model: `qwen2.5:1.5b`.
 
+## Qwen3 Usage Notes (AI HAT+ 2)
+
+- `qwen3:1.7b` is now confirmed in the live Hailo catalog on `ai-hub` and should remain the primary weather-stack generation model.
+- Keep `qwen2.5:1.5b` installed as an explicit rollback option for operational recovery.
+- For the current weather stack, prioritize non-thinking behavior for lower latency and predictable output shape.
+- If you later enable Qwen3 thinking-mode in upstream applications, tune generation parameters accordingly instead of reusing cold defaults from non-thinking paths.
+- Avoid greedy decoding for Qwen3 workloads because it can increase repetition risk.
+
 ## Quick Start
 
 1. Clone this repository onto the Raspberry Pi.
